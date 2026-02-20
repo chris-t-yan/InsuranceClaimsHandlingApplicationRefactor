@@ -1,7 +1,8 @@
 ﻿using System.Text.Json.Serialization;
+using Domain.Enums;
 using MongoDB.Bson.Serialization.Attributes;
 
-namespace Claims
+namespace Domain.Models
 {
     public class Claim
     {
@@ -12,7 +13,6 @@ namespace Claims
         public string CoverId { get; set; }
 
         [BsonElement("created")]
-        [BsonDateTimeOptions(DateOnly = true)]
         public DateTime Created { get; set; }
 
         [BsonElement("name")]
@@ -25,11 +25,4 @@ namespace Claims
         public decimal DamageCost { get; set; }
     }
 
-    public enum ClaimType
-    {
-        Collision = 0,
-        Grounding = 1,
-        BadWeather = 2,
-        Fire = 3
-    }
 }

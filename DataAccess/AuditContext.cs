@@ -1,10 +1,12 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using Domain.Models.Auditing;
+using Microsoft.EntityFrameworkCore;
 
-namespace Claims.Auditing
+namespace DataAccess
 {
     public class AuditContext : DbContext
     {
-        public AuditContext(DbContextOptions<AuditContext> options) : base(options)
+        public AuditContext(DbContextOptions<AuditContext> options) 
+            : base(options)
         {
         }
         public DbSet<ClaimAudit> ClaimAudits { get; set; }

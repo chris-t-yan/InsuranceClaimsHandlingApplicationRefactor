@@ -1,0 +1,10 @@
+﻿using System;
+namespace Services.Interfaces
+{
+    public interface IAuditService
+    {
+        Task AuditClaimAsync(string claimId, string httpRequestType);
+
+        Task AuditCoverAsync(string coverId, string httpRequestType);
+    }
+}

@@ -1,6 +1,7 @@
-using Claims.Auditing;
+using Domain.Enums;
+using DTOs;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using Services.Interfaces;
 
 namespace Claims.Controllers;
 
@@ -8,91 +9,113 @@ namespace Claims.Controllers;
 [Route("[controller]")]
 public class CoversController : ControllerBase
 {
-    private readonly ClaimsContext _claimsContext;
     private readonly ILogger<CoversController> _logger;
-    private readonly Auditer _auditer;
+    private readonly ICoverService _coverService;
 
-    public CoversController(ClaimsContext claimsContext, AuditContext auditContext, ILogger<CoversController> logger)
+    public CoversController(ICoverService coverService, ILogger<CoversController> logger)
     {
-        _claimsContext = claimsContext;
-        _logger = logger;
-        _auditer = new Auditer(auditContext);
+        _coverService = coverService ?? throw new ArgumentNullException(nameof(coverService));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     [HttpPost("compute")]
-    public async Task<ActionResult> ComputePremiumAsync(DateTime startDate, DateTime endDate, CoverType coverType)
+    public ActionResult<decimal> ComputePremiumAsync(DateTime startDate, DateTime endDate, CoverType coverType)
     {
-        return Ok(ComputePremium(startDate, endDate, coverType));
+        if (endDate <= startDate)
+        {
+            _logger.LogWarning($"Invalid date range for premium computation: StartDate={startDate}, EndDate={endDate}");
+            return BadRequest("End date must be after start date");
+        }
+
+        try
+        {
+            var premium = _coverService.ComputePremium(startDate, endDate, coverType);
+            return Ok(premium);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, $"Failed to compute premium for StartDate={startDate}, EndDate={endDate}, CoverType={coverType}");
+            throw;
+        }
     }
 
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Cover>>> GetAsync()
+    public async Task<ActionResult<IEnumerable<CoverDto>>> GetAllAsync()
     {
-        var results = await _claimsContext.Covers.ToListAsync();
-        return Ok(results);
+        try
+        {
+            var covers = await _coverService.GetAllCoversAsync();
+            return Ok(covers);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to retrieve all covers");
+            throw;
+        }
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<Cover>> GetAsync(string id)
+    public async Task<ActionResult<CoverDto>> GetByIdAsync(string id)
     {
-        var results = await _claimsContext.Covers.ToListAsync();
-        return Ok(results.SingleOrDefault(cover => cover.Id == id));
+        try
+        {
+            var cover = await _coverService.GetCoverByIdAsync(id);
+
+            if (cover == null)
+            {
+                _logger.LogWarning($"Cover not found with ID: {id}");
+                return NotFound();
+            }
+
+            return Ok(cover);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, $"Failed to retrieve cover with ID: {id}");
+            throw;
+        }
     }
 
     [HttpPost]
-    public async Task<ActionResult> CreateAsync(Cover cover)
+    public async Task<ActionResult<CoverDto>> CreateAsync([FromBody] CreateCoverDto coverDto)
     {
-        cover.Id = Guid.NewGuid().ToString();
-        cover.Premium = ComputePremium(cover.StartDate, cover.EndDate, cover.Type);
-        _claimsContext.Covers.Add(cover);
-        await _claimsContext.SaveChangesAsync();
-        _auditer.AuditCover(cover.Id, "POST");
-        return Ok(cover);
+        if (!ModelState.IsValid)
+        {
+            _logger.LogWarning($"Invalid model state for cover creation: {ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage)}");
+            return BadRequest(ModelState);
+        }
+
+        try
+        {
+            var createdCover = await _coverService.CreateCoverAsync(coverDto);
+            return Ok(createdCover);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, $"Failed to create cover with StartDate={coverDto?.StartDate}, EndDate={coverDto?.EndDate}, Type={coverDto?.Type}");
+            throw;
+        }
     }
 
     [HttpDelete("{id}")]
-    public async Task DeleteAsync(string id)
+    public async Task<ActionResult> DeleteAsync(string id)
     {
-        _auditer.AuditCover(id, "DELETE");
-        var cover = await _claimsContext.Covers.Where(cover => cover.Id == id).SingleOrDefaultAsync();
-        if (cover is not null)
+        try
         {
-            _claimsContext.Covers.Remove(cover);
-            await _claimsContext.SaveChangesAsync();
-        }
-    }
+            var cover = await _coverService.GetCoverByIdAsync(id);
+            if (cover == null)
+            {
+                _logger.LogWarning($"Cover not found for deletion with ID: {id}");
+                return NotFound();
+            }
 
-    private decimal ComputePremium(DateTime startDate, DateTime endDate, CoverType coverType)
-    {
-        var multiplier = 1.3m;
-        if (coverType == CoverType.Yacht)
+            await _coverService.DeleteCoverAsync(id);
+            return NoContent();
+        }
+        catch (Exception ex)
         {
-            multiplier = 1.1m;
+            _logger.LogError(ex, $"Failed to delete cover with ID: {id}");
+            throw;
         }
-
-        if (coverType == CoverType.PassengerShip)
-        {
-            multiplier = 1.2m;
-        }
-
-        if (coverType == CoverType.Tanker)
-        {
-            multiplier = 1.5m;
-        }
-
-        var premiumPerDay = 1250 * multiplier;
-        var insuranceLength = (endDate - startDate).TotalDays;
-        var totalPremium = 0m;
-
-        for (var i = 0; i < insuranceLength; i++)
-        {
-            if (i < 30) totalPremium += premiumPerDay;
-            if (i < 180 && coverType == CoverType.Yacht) totalPremium += premiumPerDay - premiumPerDay * 0.05m;
-            else if (i < 180) totalPremium += premiumPerDay - premiumPerDay * 0.02m;
-            if (i < 365 && coverType != CoverType.Yacht) totalPremium += premiumPerDay - premiumPerDay * 0.03m;
-            else if (i < 365) totalPremium += premiumPerDay - premiumPerDay * 0.08m;
-        }
-
-        return totalPremium;
     }
 }

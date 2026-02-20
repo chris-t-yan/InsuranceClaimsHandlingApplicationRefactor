@@ -1,10 +1,10 @@
-﻿namespace Claims.Auditing
+﻿namespace Domain.Models.Auditing
 {
-    public class ClaimAudit
+    public class CoverAudit
     {
         public int Id { get; set; }
 
-        public string? ClaimId { get; set; }
+        public string? CoverId { get; set; }
 
         public DateTime Created { get; set; }
 

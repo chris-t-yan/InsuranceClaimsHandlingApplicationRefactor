@@ -1,7 +1,6 @@
-using Claims.Auditing;
+using DTOs;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using MongoDB.EntityFrameworkCore.Extensions;
+using Services.Interfaces;
 
 
 namespace Claims.Controllers
@@ -11,88 +10,91 @@ namespace Claims.Controllers
     public class ClaimsController : ControllerBase
     {
         private readonly ILogger<ClaimsController> _logger;
-        private readonly ClaimsContext _claimsContext;
-        private readonly Auditer _auditer;
+        private readonly IClaimService _claimService;
 
-        public ClaimsController(ILogger<ClaimsController> logger, ClaimsContext claimsContext, AuditContext auditContext)
+        public ClaimsController(ILogger<ClaimsController> logger, IClaimService claimService)
         {
             _logger = logger;
-            _claimsContext = claimsContext;
-            _auditer = new Auditer(auditContext);
+            _claimService = claimService;
         }
 
         [HttpGet]
-        public async Task<IEnumerable<Claim>> GetAsync()
+        public async Task<ActionResult<IEnumerable<ClaimDto>>> GetAllAsync()
         {
-            return await _claimsContext.GetClaimsAsync();
-        }
-
-        [HttpPost]
-        public async Task<ActionResult> CreateAsync(Claim claim)
-        {
-            claim.Id = Guid.NewGuid().ToString();
-            await _claimsContext.AddItemAsync(claim);
-            _auditer.AuditClaim(claim.Id, "POST");
-            return Ok(claim);
-        }
-
-        [HttpDelete("{id}")]
-        public async Task DeleteAsync(string id)
-        {
-            _auditer.AuditClaim(id, "DELETE");
-            await _claimsContext.DeleteItemAsync(id);
+            try
+            {
+                var claims = await _claimService.GetAllClaimsAsync();
+                return Ok(claims);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to retrieve all claims");
+                throw;
+            }
         }
 
         [HttpGet("{id}")]
-        public async Task<Claim> GetAsync(string id)
+        public async Task<ActionResult<ClaimDto>> GetByIdAsync(string id)
         {
-            return await _claimsContext.GetClaimAsync(id);
-        }
-    }
-
-    public class ClaimsContext : DbContext
-    {
-
-        private DbSet<Claim> Claims { get; init; }
-        public DbSet<Cover>  Covers { get; init; }
-
-        public ClaimsContext(DbContextOptions options)
-            : base(options)
-        {
-        }
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            base.OnModelCreating(modelBuilder);
-            modelBuilder.Entity<Claim>().ToCollection("claims");
-            modelBuilder.Entity<Cover>().ToCollection("covers");
-        }
-
-        public async Task<IEnumerable<Claim>> GetClaimsAsync()
-        {
-            return await Claims.ToListAsync();
-        }
-
-        public async Task<Claim> GetClaimAsync(string id)
-        {
-            return await Claims
-                .Where(claim => claim.Id == id)
-                .SingleOrDefaultAsync();
-        }
-
-        public async Task AddItemAsync(Claim item)
-        {
-            Claims.Add(item);
-            await SaveChangesAsync();
-        }
-
-        public async Task DeleteItemAsync(string id)
-        {
-            var claim = await GetClaimAsync(id);
-            if (claim is not null)
+            try
             {
-                Claims.Remove(claim);
-                await SaveChangesAsync();
+                var claim = await _claimService.GetClaimByIdAsync(id);
+
+                if (claim == null)
+                {
+                    _logger.LogWarning($"Claim not found with ID: {id}");
+                    return NotFound();
+                }
+
+                return Ok(claim);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, $"Failed to retrieve claim with ID: {id}");
+                throw;
+            }
+        }
+
+        [HttpPost]
+        public async Task<ActionResult<ClaimDto>> AddItemAsync([FromBody] CreateClaimDto claimDto)
+        {
+            if (!ModelState.IsValid)
+            {
+                _logger.LogWarning($"$Invalid model state for claim creation: {ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage)}");
+                return BadRequest(ModelState);
+            }
+
+            try
+            {
+                var createdClaim = await _claimService.CreateClaimAsync(claimDto);
+                return Ok(createdClaim);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, $"Failed to create claim with name: {claimDto?.Name}, CoverId: {claimDto?.CoverId}");
+                throw;
+            }
+        }
+
+        [HttpDelete("{id}")]
+        public async Task<ActionResult> DeleteItemAsync(string id)
+        {
+            try
+            {
+                var claim = await _claimService.GetClaimByIdAsync(id);
+                if (claim == null)
+                {
+                    _logger.LogWarning($"Claim not found for deletion with ID: {id}");
+                    return NotFound();
+                }
+
+                await _claimService.DeleteClaimAsync(id);
+                return NoContent();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, $"Failed to delete claim with ID: {id}");
+                throw;
             }
         }
     }
